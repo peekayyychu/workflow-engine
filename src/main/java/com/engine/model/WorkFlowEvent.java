@@ -47,7 +47,11 @@ public class WorkFlowEvent {
     private Instant timestamp = Instant.now();
     
     @Column(name = "activity_name")
-    private String activityName;
+    private String stepId;
+
+    private Integer attempt;
+    private Instant deadline;
+    private Boolean retryable;
 
     public enum EventType {
         WORKFLOW_STARTED,
@@ -58,6 +62,6 @@ public class WorkFlowEvent {
         WORKFLOW_FAILED,
         TIMER_STARTED,
         TIMER_FIRED
-    };
+    }
 
 }

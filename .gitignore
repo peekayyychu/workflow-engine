@@ -48,3 +48,9 @@ target/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Local development
+.codegraph/
+*.log
+.env
+__pycache__/

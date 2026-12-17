@@ -1,114 +1,60 @@
 package com.engine.service;
 
-import java.time.Duration;
-import java.util.Map;
+import java.util.function.Supplier;
 
-import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.ConcurrencyFailureException;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
-import com.engine.activity.ActivityTimerRegistry;
-import com.engine.exception.UnresolvedVariableException;
-import com.engine.model.ActivityScheduledEvent;
+import com.engine.model.StepType;
 import com.engine.model.WorkFlowEvent;
-import com.engine.model.WorkFlowEvent.EventType;
-import com.engine.model.WorkFlowState;
-import com.engine.model.WorkflowDefinition;
-import com.engine.resolver.VariableResolver;
+import com.engine.model.request.WorkFlowStartRequest;
+import com.engine.service.WorkflowCommands.ActivityResult;
 
 import lombok.RequiredArgsConstructor;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.ObjectMapper;
 
 @Service
-@RequiredArgsConstructor  
+@RequiredArgsConstructor
 public class WorkFlowOrchestrator {
+    private final WorkflowValidator validator;
+    private final WorkflowCommands commands;
 
-    private final WorkFlowEventService workFlowEventService;
-    private final WorkFlowDecisionEngine workflowDecisionEngine;
-    private final ApplicationEventPublisher eventPublisher;
-    private final ObjectMapper objectMapper;
-    private final VariableResolver variableResolver;
-    private final ActivityTimerRegistry activityTimerRegistry;
-    
-    public void  processWorkFlow(String workflowId, WorkflowDefinition definition){
-        WorkFlowState state;
-        state = workFlowEventService.getWorkFlowState(workflowId);
-        WorkFlowDecision decision = workflowDecisionEngine.evaluateDecision(definition, state);
-
-        takeAction(workflowId, decision, definition, state);
+    public WorkFlowEvent start(String workflowId, WorkFlowStartRequest request) {
+        String input = validator.validate(workflowId, request);
+        return retryConflict(() -> commands.start(workflowId, request.definition(), input));
     }
 
-    private void takeAction(String workflowId, WorkFlowDecision decision, WorkflowDefinition definition, WorkFlowState state){
-        switch(decision) {
-            case WorkFlowDecision.ScheduleActivity schedule -> {
-                try {
-                    Map<String, Object> resolvedInputs = variableResolver.resolve(schedule.input(), state, workflowId, schedule.activityType());
-                    String jsonPayload = objectMapper.writeValueAsString(resolvedInputs);
-                    workFlowEventService.recordActivity(workflowId, schedule.activityType(), WorkFlowEvent.EventType.ACTIVITY_SCHEDULED, jsonPayload);
-                    eventPublisher.publishEvent(new ActivityScheduledEvent(workflowId, schedule.activityType(), definition, resolvedInputs));
-                } catch (UnresolvedVariableException e) {
-                    workFlowEventService.failActivity(workflowId, schedule.activityType(), e.getMessage());
+    public void processWorkFlow(String workflowId) {
+        retryConflict(() -> {
+            commands.resume(workflowId);
+            return null;
+        });
+    }
 
-                    this.processWorkFlow(workflowId, definition);
-                }catch (JacksonException e) {
-                    throw new RuntimeException("Failed to serialize resolved payload for workflow " + workflowId, e);
+    public WorkFlowEvent callback(String workflowId, String stepId, int attempt, boolean success, String payload) {
+        var result = new ActivityResult(stepId, attempt, StepType.EXTERNAL, null, success, true, payload);
+        return retryConflict(() -> commands.accept(workflowId, result))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                        "No pending external callback for this step and attempt"));
+    }
+
+    public boolean workerResult(String workflowId, String stepId, int attempt, String leaseToken,
+            boolean success, boolean retryable, String payload) {
+        var result = new ActivityResult(stepId, attempt, StepType.INTERNAL, leaseToken, success, retryable, payload);
+        return retryConflict(() -> commands.accept(workflowId, result)).isPresent();
+    }
+
+    // Retry outside the transaction so the command reloads committed history on each attempt.
+    private <T> T retryConflict(Supplier<T> command) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return command.get();
+            } catch (ConcurrencyFailureException conflict) {
+                if (attempt == 3) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Workflow changed concurrently", conflict);
                 }
             }
-            case WorkFlowDecision.CompleteWorkflow complete -> {
-                String outputJson =  objectMapper.writeValueAsString(complete.output());
-                workFlowEventService.completeWorkFlow(workflowId, outputJson);
-            }
-            case WorkFlowDecision.FailWorkflow fail -> {
-                workFlowEventService.failWorkflow(workflowId, fail.reason());
-            }
-            case WorkFlowDecision.Wait wait -> {
-                //wait
-            }
-            case WorkFlowDecision.ScheduleTimer timer -> {
-                workFlowEventService.recordActivity(workflowId, timer.timerId(), EventType.TIMER_STARTED, "{\"durationSeconds\":" + timer.durationInSeconds() + "}");
-
-                Thread.ofVirtual().start(()-> {
-                    try{
-                        Thread.sleep(Duration.ofSeconds(timer.durationInSeconds()));
-
-                        workFlowEventService.recordActivity(workflowId, timer.timerId(), EventType.TIMER_FIRED, "{}");
-
-                        this.processWorkFlow(workflowId, definition);
-                    }catch(InterruptedException e){
-                        Thread.currentThread().interrupt();
-                        workFlowEventService.failActivity(workflowId, timer.timerId(), "Timer interrupted");
-                        this.processWorkFlow(workflowId, definition);
-                    }
-                });
-            }
-            case WorkFlowDecision.ResumeTimer resume -> {
-                startTimerVirtualThread(workflowId, resume.timerName(), resume.remainingSeconds(), definition);
-            }
-                
-            default -> throw new IllegalStateException("Unexpected value: " + decision);
         }
-    }
-
-    private void startTimerVirtualThread(String workflowId, String timerName, long durationSeconds, WorkflowDefinition definition){
-        activityTimerRegistry.register(workflowId, timerName);
-
-        Thread.ofVirtual().start(()->{
-            try{
-                Thread.sleep(Duration.ofSeconds(durationSeconds));
-
-                workFlowEventService.recordActivity(
-                    workflowId,
-                    timerName,
-                    EventType.TIMER_FIRED,
-                    "{}"
-                );
-            }catch(InterruptedException e){
-                Thread.currentThread().interrupt();
-                workFlowEventService.failActivity(workflowId, timerName, "Timer interrupted");
-            }finally{
-                activityTimerRegistry.unregister(workflowId, timerName);
-                this.processWorkFlow(workflowId, definition);
-            }
-        });
     }
 }

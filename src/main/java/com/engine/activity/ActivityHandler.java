@@ -6,6 +6,8 @@ public interface ActivityHandler {
 
     String getActivityName();
 
-    Map<String, Object> execute(Map<String, Object> inputPayload) throws Exception;
-    
+    default void validate(Map<String, Object> input) {}
+
+    // Delivery is at least once. Reuse this key across all attempts of the same step.
+    Map<String, Object> execute(Map<String, Object> inputPayload, String idempotencyKey) throws Exception;
 }

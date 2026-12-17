@@ -1,6 +1,7 @@
 package com.engine.model;
 
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -17,7 +18,7 @@ public class WorkFlowState {
     private Integer currentSequenceNumber;
     private Instant lastUpdated;
     private int totalEvents;
-    private List<WorkFlowEvent> events;
-    private Set<String> completedList;
-    private Set<String> pendingTimers;
+    private List<WorkFlowEvent> events = List.of();
+    private Set<String> completedList = new LinkedHashSet<>();
+    private Set<String> pendingTimers = new LinkedHashSet<>();
 }

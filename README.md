@@ -1,3 +1,58 @@
+# Cadence
+
+## Documentation
+
+- [Cadence improvement plan](docs/improvements.md) covers the code and architecture review, proposed fixes, and verification steps.
+- [Implementation handoffs](docs/work-breakdown.md) maps each change to its owner, files and acceptance check.
+- [Workflow API](docs/workflow-api.md) describes step types, payloads, callbacks and upgrade behavior.
+
+## Run locally
+
+Use JDK 21 and Docker Compose. Set `SPRING_DATASOURCE_PASSWORD` and `WORKFLOW_API_PASSWORD` in the shell running the following commands. For a new disposable database you can generate both values in PowerShell.
+
+```powershell
+$env:SPRING_DATASOURCE_PASSWORD = [guid]::NewGuid().ToString("N")
+$env:WORKFLOW_API_PASSWORD = [guid]::NewGuid().ToString("N")
+docker compose up -d postgres redis
+.\mvnw.cmd clean package
+java -jar target/workflow-engine-0.0.1-SNAPSHOT.jar
+```
+
+Wait for both services to accept connections before building. For an existing volume use its current database password. The API and Actuator use HTTP Basic with username `workflow` by default. Use a non-browser API client and TLS outside local development. HTTP activities require an explicit comma-separated list of exact destinations, for example `--workflow.http.allowed-urls=https://example.org/approved`.
+
+## Verify recovery
+
+Use disposable PostgreSQL and Redis services. Both Python scripts need `requests` and the same environment as the application.
+
+- Run `python tests/test_runner.py` against the running application. Inspect the trace in `target/e2e/`.
+- Stop the application before running `python tests/restart_runner.py`. The script starts two successive JVMs with the packaged JAR and a local HTTP stub. It checks recovery, retries, concurrency and duplicate callbacks. Inspect `target/restart/`.
+- Include `"-DmeasureReplay=true"` in the Maven test command to measure in-memory replay cost. The measurement excludes database access.
+
+The checked-in files under `tests/` with `.log` and `.html` extensions are historical examples from the original review.
+
+## Current architecture
+
+```mermaid
+flowchart LR
+    Client --> API[Authenticated workflow API]
+    API --> Commands[Workflow commands]
+    Commands --> Replay[Projection and decisions]
+    Commands --> DB[(PostgreSQL)]
+    Commands --> Cache[(Redis definition cache)]
+    DB -->|leased tasks| Worker[Activity worker]
+    DB -->|due deadlines| Poller[Timer poller]
+    Worker -->|result| Commands
+    Worker --> Handler[Activity handler]
+    Poller -->|resume| Commands
+```
+
+The command transaction updates the instance version, appends events and records pending work. Workers run external calls outside that transaction. A worker can retry a saved outcome without repeating the external call. An interruption before the outcome is saved can still repeat a call, so receivers must honor the idempotency key.
+
+Authenticated metrics are available at `/actuator/metrics`. The runtime records `workflow.task.latency`, `workflow.task.retries` and `workflow.timer.overdue`.
+
+<details>
+<summary>Architecture at the time of the original review (0f1e76f)</summary>
+
 ```mermaid
 flowchart TD
 
@@ -106,3 +161,5 @@ class node_scheduled_event,node_worker,node_handler,node_http_handler toneMint
 class node_configuration,node_definition,node_step,node_event,node_state,node_activity_status,node_step_status toneRose
 class node_repository,node_event_db,node_definition_registry,node_redis_registry,node_http_service toneIndigo
 ```
+
+</details>

@@ -1,151 +1,64 @@
 package com.engine.service;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
-import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
-import org.springframework.util.ObjectUtils;
 
-import com.engine.activity.ActivityTimerRegistry;
+import com.engine.model.StepType;
 import com.engine.model.WorkFlowEvent;
 import com.engine.model.WorkFlowState;
 import com.engine.model.WorkflowDefinition;
 import com.engine.model.WorkflowStep;
-import com.engine.model.enums.ActivityStatus;
+import com.engine.service.WorkFlowDecision.*;
 
-import lombok.RequiredArgsConstructor;
-
-
-@Service 
-@RequiredArgsConstructor
+@Service
 public class WorkFlowDecisionEngine {
 
-    private final ActivityTimerRegistry activityTimerRegistry;
-
-    public WorkFlowDecision evaluateDecision(WorkflowDefinition definition, WorkFlowState state){
-        List<WorkFlowEvent> events = state.getEvents();
-
-        boolean hasWorkflowFailed = events.stream()
-            .anyMatch(event -> event.getEventType() == WorkFlowEvent.EventType.WORKFLOW_FAILED);
-
-        if(hasWorkflowFailed){
-            return new WorkFlowDecision.FailWorkflow("Workflow marked as failed in the event history");
-        }
-
-        Map<String, ActivityStatus> activityStatuses = aggregateActivityStatus(state);
-
-        for(WorkflowStep step: definition.steps()){
-            ActivityStatus status = activityStatuses.getOrDefault(step.activityName(), ActivityStatus.PENDING);
-
-            switch (status){
-                case FAILED -> {
-                    long failureCount = countFailures(events, step.activityName());
-
-                    if(failureCount <= step.retryCount()){
-                        return new WorkFlowDecision.ScheduleActivity(step.activityName(), step.defaultInput());
-                    }
-
-                    return new WorkFlowDecision.FailWorkflow("Activity Failed: " + step.activityName() + " failed after: " + failureCount + " attempts (max retries)");
+    public WorkFlowDecision evaluateDecision(WorkflowDefinition definition, WorkFlowState state, Instant now) {
+        Map<String, WorkFlowEvent> latestByStep = new HashMap<>();
+        for (WorkFlowEvent event : state.getEvents()) {
+            switch (event.getEventType()) {
+                case WORKFLOW_COMPLETED, WORKFLOW_FAILED -> {
+                    return new Wait();
                 }
-
-                case PENDING -> {
-                    if(isTimerStep(step)){
-                        return new WorkFlowDecision.ScheduleTimer(step.activityName(), extractDurationSeconds(step));
-                    }
-                    
-                    return new WorkFlowDecision.ScheduleActivity(step.activityName(), step.defaultInput());
-                }
-
-                case SCHEDULED -> {
-                    if(activityTimerRegistry.isActive(state.getWorkflowId(), step.activityName())){
-                        return new WorkFlowDecision.Wait();
-                    }
-                    
-                    Optional<WorkFlowEvent> timerStartEvent = events.stream()
-                        .filter(e -> e.getEventType().equals(WorkFlowEvent.EventType.TIMER_STARTED))
-                        .filter(e -> step.activityName().equals(e.getActivityName()))
-                        .findFirst();
-
-                    if(timerStartEvent.isPresent()){
-                        long duration = extractDurationSeconds(step);
-                        Instant startedAt = timerStartEvent.get().getTimestamp();
-                        
-                        long elapsedSeconds = Duration.between(startedAt, Instant.now()).getSeconds();
-                        long remainingSeconds = duration - elapsedSeconds;
-
-                        if(remainingSeconds <= 0){
-                            return new WorkFlowDecision.FireTimer(step.activityName());
-                        }else{
-                            return new WorkFlowDecision.ResumeTimer(step.activityName(), remainingSeconds);
-                        }
-                    }
-
-                    return new WorkFlowDecision.Wait();
-                }
-
-                case COMPLETED -> {}
+                case WORKFLOW_STARTED -> {}
+                default -> latestByStep.put(event.getStepId(), event);
             }
         }
 
-        return new WorkFlowDecision.CompleteWorkflow(extractActivityOutputs(events));
-    }
+        Map<String, Object> outputs = new LinkedHashMap<>();
+        for (WorkflowStep step : definition.steps()) {
+            WorkFlowEvent latest = latestByStep.get(step.stepId());
+            if (latest == null) {
+                if (step.type() == StepType.TIMER) {
+                    long duration = ((Number) step.defaultInput().get("durationSeconds")).longValue();
+                    return new ScheduleTimer(step.stepId(), now.plusSeconds(duration));
+                }
+                return new ScheduleActivity(step, 1);
+            }
 
-    @SuppressWarnings ("null")
-    private Map<String, Object> extractActivityOutputs(List<WorkFlowEvent> events){
-        return events.stream()
-            .filter(event -> event.getEventType().equals(WorkFlowEvent.EventType.ACTIVITY_COMPLETED))
-            .filter(event -> Objects.nonNull(event.getActivityName()))
-            .collect(Collectors.toMap(
-                WorkFlowEvent::getActivityName,
-                WorkFlowEvent::getPayload,
-                (existingPayload, newPayload) -> newPayload
-            ));
-    }
-
-    private Map<String, ActivityStatus> aggregateActivityStatus(WorkFlowState state) {
-        Map<String, ActivityStatus> statuses = new HashMap<>();
-
-        for(WorkFlowEvent event : state.getEvents()){
-            if(!ObjectUtils.isEmpty(event.getActivityName())){
-                statuses.put(event.getActivityName(), toActivityStatus(event));
+            switch (latest.getEventType()) {
+                case TIMER_STARTED -> {
+                    return now.isBefore(latest.getDeadline()) ? new Wait() : new FireTimer(step.stepId());
+                }
+                case TIMER_FIRED -> {}
+                case ACTIVITY_SCHEDULED -> {
+                    return new Wait();
+                }
+                case ACTIVITY_COMPLETED -> outputs.put(step.stepId(), latest.getPayload() == null ? "{}" : latest.getPayload());
+                case ACTIVITY_FAILED -> {
+                    int attempt = latest.getAttempt();
+                    if (Boolean.TRUE.equals(latest.getRetryable()) && attempt <= step.retryCount()) {
+                        return new ScheduleActivity(step, attempt + 1);
+                    }
+                    return new FailWorkflow("Step " + step.stepId() + " failed on attempt " + attempt);
+                }
+                default -> throw new IllegalStateException("Unexpected step event " + latest.getEventType());
             }
         }
-
-        return statuses;
-    }
-
-    private ActivityStatus toActivityStatus(WorkFlowEvent event){
-        return switch (event.getEventType()){
-            case ACTIVITY_SCHEDULED -> ActivityStatus.SCHEDULED;
-            case ACTIVITY_COMPLETED -> ActivityStatus.COMPLETED;
-            case ACTIVITY_FAILED -> ActivityStatus.FAILED;
-            default -> ActivityStatus.PENDING;
-        };
-    }
-
-    private boolean isTimerStep(WorkflowStep step) {
-        return step.activityName().toUpperCase().startsWith("TIMER") 
-            || step.defaultInput().containsKey("durationSeconds");
-    }
-
-    private long extractDurationSeconds(WorkflowStep step) {
-        Object duration = step.defaultInput().get("durationSeconds");
-        if (duration instanceof Number number) {
-            return number.longValue();
-        }
-        return 0L;
-    }
-
-    private long countFailures(List<WorkFlowEvent> events, String activityName){
-        return events.stream()
-            .filter(event->event.getEventType().equals(WorkFlowEvent.EventType.ACTIVITY_FAILED))
-            .filter(event->activityName.equals(event.getActivityName()))
-            .count();
+        return new CompleteWorkflow(outputs);
     }
 }

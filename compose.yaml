@@ -3,11 +3,11 @@ services:
     image: postgres:16-alpine
     container_name: workflow-db
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_DB: workflow_engine
-      POSTGRES_USER: engine_user
-      POSTGRES_PASSWORD: secret_password
+      POSTGRES_USER: ${SPRING_DATASOURCE_USERNAME:-engine_user}
+      POSTGRES_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?Set SPRING_DATASOURCE_PASSWORD}
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
@@ -15,16 +15,16 @@ services:
     image: redis:7-alpine
     container_name: workflow-queue
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
 
   appsmith:
     image: appsmith/appsmith-ce
     container_name: workflow-ui
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     environment:
-      - APPSMITH_ENCRYPTION_SALT=secret_salt
-      - APPSMITH_ENCRYPTION_PASSWORD=secret_password
+      - APPSMITH_ENCRYPTION_SALT
+      - APPSMITH_ENCRYPTION_PASSWORD
     volumes:
       - appsmith_stacks:/appsmith-stacks
 
