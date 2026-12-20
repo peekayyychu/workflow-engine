@@ -18,7 +18,26 @@ docker compose up -d postgres redis
 java -jar target/workflow-engine-0.0.1-SNAPSHOT.jar
 ```
 
-Wait for both services to accept connections before building. For an existing volume use its current database password. The API and Actuator use HTTP Basic with username `workflow` by default. Use a non-browser API client and TLS outside local development. HTTP activities require an explicit comma-separated list of exact destinations, for example `--workflow.http.allowed-urls=https://example.org/approved`.
+Wait for both services to accept connections before building. For an existing volume use its current database password. The API and Actuator use HTTP Basic with username `workflow` by default. Use TLS outside local development. HTTP activities require an explicit comma-separated list of exact destinations, for example `--workflow.http.allowed-urls=https://example.org/approved`.
+
+## Workflow dashboard
+
+Open [Cadence](http://localhost:8081/) and enter `WORKFLOW_API_USERNAME` (default `workflow`) and the value of `WORKFLOW_API_PASSWORD` in the browser prompt. Spring Boot serves the dashboard from `src/main/resources/static/` as part of the JAR.
+
+Select **Start workflow** to edit the sample request. Select a run to expand events, inspect JSON, or submit a result for the current external activity. **Resume** rechecks pending work. The dashboard polls every five seconds while visible. Counts, charts, search and status filters cover the latest 100 workflow instances.
+
+### Simulate traffic
+
+With the engine running, open a second PowerShell window in the repository root. Set the same API credentials there. For example, with the default username and Python's `requests` installed, enter the engine password when prompted.
+
+```powershell
+$env:WORKFLOW_API_PASSWORD = (Get-Credential -UserName workflow -Message "Cadence API password").GetNetworkCredential().Password
+python tests/simulate_workflows.py
+```
+
+The simulator creates **12 persistent runs** per invocation. It checks both individual states and the dashboard summaries. Expect seven completions (including retries and a timer), two failures, and three pending external activities. Search for the printed batch ID. After verification, try **Fail** on a pending review, then **Complete** on attempt 2.
+
+Use `--delay 0` to skip simulated pauses or `--delay 2` to watch the steps unfold. Leave timer polling enabled. Set `WORKFLOW_BASE_URL` to override `http://localhost:8081/api/v1/workflows`. Use a development database.
 
 ## Verify recovery
 

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cadence · Workflow dashboard</title>
+  <link rel="icon" href="cadence.svg">
+  <link rel="stylesheet" href="dashboard.css">
+  <script defer src="dashboard.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <div class="brand"><img src="cadence.svg" alt="" width="34" height="34">Cadence</div>
+      <label class="live"><input type="checkbox" id="live" role="switch" checked>Live updates</label>
+      <button class="plain" id="guide"><span data-icon="book"></span>Quick guide</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="heading">
+      <div>
+        <h1>Workflow dashboard</h1>
+        <p id="sync" role="status">Connecting to the engine…</p>
+      </div>
+      <div class="actions">
+        <button id="refresh"><span data-icon="refresh"></span>Refresh</button>
+        <button class="primary" id="start"><span data-icon="plus"></span>Start workflow</button>
+      </div>
+    </div>
+    <div id="error" class="error" role="alert" hidden></div>
+    <section id="metrics" aria-label="Filter by status"></section>
+    <div class="workspace">
+      <section class="panel runs">
+        <div class="toolbar">
+          <h2>Workflow runs</h2>
+          <label class="search">
+            <span data-icon="search"></span>
+            <input type="search" id="search" aria-label="Search workflow IDs" placeholder="Search ID">
+          </label>
+          <label class="filter">
+            <span data-icon="filter"></span>
+            <select id="filter" aria-label="Filter status">
+              <option value="">All statuses</option>
+              <option value="RUNNING">Running</option>
+              <option value="COMPLETED">Completed</option>
+              <option value="FAILED">Failed</option>
+            </select>
+            <span data-icon="down"></span>
+          </label>
+        </div>
+        <table>
+          <thead><tr><th>Workflow ID</th><th>Status</th><th>Events</th><th>Updated</th><th></th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div class="empty" id="empty">Loading workflows…</div>
+        <footer>
+          <span id="count"></span>
+          <button id="prev" aria-label="Previous page" disabled><span data-icon="left"></span></button>
+          <button id="next" aria-label="Next page" disabled><span data-icon="right"></span></button>
+        </footer>
+      </section>
+      <section class="panel inspector" id="details" tabindex="-1" aria-labelledby="detail-heading">
+        <div class="toolbar">
+          <h2 id="detail-heading">Run details</h2>
+          <span id="badge"></span>
+        </div>
+        <div id="placeholder" class="empty">Select a workflow to inspect its events.</div>
+        <div id="run" hidden>
+          <div class="identity">
+            <h3 id="run-id"></h3>
+            <button id="copy" class="plain" aria-label="Copy workflow ID" title="Copy workflow ID"><span data-icon="copy"></span></button>
+          </div>
+          <div id="metadata"></div>
+          <div class="actions" id="commands">
+            <button id="complete" class="primary">Complete</button>
+            <button id="fail" class="danger">Fail</button>
+            <button id="resume" title="Recheck pending work"><span data-icon="play"></span>Resume</button>
+          </div>
+          <div class="tabs">
+            <button id="timeline-tab" aria-pressed="true">Event timeline</button>
+            <button id="json-tab" aria-pressed="false">Raw JSON</button>
+          </div>
+          <div class="scroll">
+            <ol id="timeline"></ol>
+            <pre id="json" hidden></pre>
+          </div>
+        </div>
+      </section>
+    </div>
+    <noscript>Enable JavaScript to use the workflow dashboard.</noscript>
+  </main>
+  <dialog id="editor" aria-labelledby="command-title">
+    <form id="command">
+      <div class="dialog-title">
+        <h2 id="command-title"></h2>
+        <button type="button" class="plain close" aria-label="Close"><span data-icon="close"></span></button>
+      </div>
+      <p id="hint"></p>
+      <label id="id-label">Workflow ID
+        <input id="workflow" required maxlength="255" autocomplete="off">
+      </label>
+      <label><span id="body-label"></span>
+        <textarea id="body" spellcheck="false" required></textarea>
+      </label>
+      <div id="validation" class="error" role="alert" hidden></div>
+      <div class="actions">
+        <button type="button" class="close">Cancel</button>
+        <button class="primary" id="submit"></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="help" aria-labelledby="guide-title">
+    <div class="dialog-title">
+      <h2 id="guide-title">Quick guide</h2>
+      <button class="plain close" aria-label="Close"><span data-icon="close"></span></button>
+    </div>
+    <h3>Launch a run</h3>
+    <p>Start workflow opens an editable JSON request. The example waits for an external review. Each run needs a unique ID.</p>
+    <h3>Follow the events</h3>
+    <p>Select a run and expand an event to inspect its payload. Complete or fail a pending external activity. Resume rechecks pending work without skipping timers.</p>
+    <h3>Explore recent runs</h3>
+    <p>Counts and filters cover the latest 100 starts. Each chart groups those starts by time and current status. Live updates refresh every five seconds.</p>
+    <h3>Simulate traffic</h3>
+    <p>From the project root with requests installed and WORKFLOW_API_PASSWORD set, run</p>
+    <pre>python tests/simulate_workflows.py</pre>
+    <p>This creates persistent test runs, including reviews you can finish here.</p>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

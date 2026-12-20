@@ -2,8 +2,21 @@
 
 Use HTTP Basic authentication with `WORKFLOW_API_USERNAME` (default `workflow`) and
 `WORKFLOW_API_PASSWORD`. Send JSON bodies with `Content-Type: application/json`.
-All paths below are relative to `http://localhost:8081/api/v1/workflows/{workflowId}`.
+Instance paths below are relative to `http://localhost:8081/api/v1/workflows/{workflowId}`.
 Choose a fresh, nonblank ID of at most 255 characters.
+
+## Dashboard
+
+The authenticated dashboard at `/` uses two additional GET routes.
+
+- `GET /api/v1/workflows` returns up to 100 durable instances in descending start-event ID order. An empty database returns `[]`. The response excludes payloads and legacy histories without an instance. The active step type is null for terminal instances.
+- `GET /api/v1/csrf` supplies the browser's CSRF token. Send the returned `token` in the header named by `headerName` on same-origin POSTs, with the same browser session and Basic credentials.
+
+Example list response
+
+```json
+[{"workflowId":"ticket-42","status":"RUNNING","totalEvents":2,"startedAt":"2026-01-01T12:00:00Z","lastUpdated":"2026-01-01T12:00:00Z","stepType":"EXTERNAL"}]
+```
 
 ## Start a workflow
 

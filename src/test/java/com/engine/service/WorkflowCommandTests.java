@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Clock;
@@ -42,6 +44,7 @@ import com.engine.model.WorkflowDefinition;
 import com.engine.model.WorkflowStep;
 import com.engine.model.request.WorkFlowStartRequest;
 import com.engine.registry.WorkflowDefinitionRegistry;
+import com.engine.repository.WorkflowSummaryRepository;
 
 @SpringBootTest(properties = {
         "workflow.polling.enabled=false",
@@ -60,6 +63,7 @@ class WorkflowCommandTests {
     @Autowired WorkFlowOrchestrator orchestrator;
     @Autowired WorkFlowEventService events;
     @Autowired WorkflowDefinitionRegistry definitions;
+    @Autowired WorkflowSummaryRepository summaries;
     @Autowired JdbcTemplate jdbc;
     @Autowired StringRedisTemplate redis;
     @MockitoBean Clock clock;
@@ -84,6 +88,27 @@ class WorkflowCommandTests {
     }
 
     @Test
+    void dashboardTracksTheCurrentAttemptAndTerminalStatusWithoutPayloads() throws Exception {
+        var headers = new HttpHeaders();
+        headers.setBasicAuth("workflow", "test-api-password");
+        var list = get("/api/v1/workflows").headers(headers);
+        start(EXTERNAL);
+        orchestrator.callback(id, "review", 1, false, "private");
+        mvc.perform(list).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].workflowId").value(id))
+                .andExpect(jsonPath("$[0].status").value("RUNNING"))
+                .andExpect(jsonPath("$[0].totalEvents").value(4))
+                .andExpect(jsonPath("$[0].stepType").value("EXTERNAL"))
+                .andExpect(jsonPath("$[0].payload").doesNotExist())
+                .andExpect(jsonPath("$[0].events").doesNotExist());
+        orchestrator.callback(id, "review", 2, true, "{}");
+        mvc.perform(list).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("COMPLETED"))
+                .andExpect(jsonPath("$[0].totalEvents").value(6))
+                .andExpect(jsonPath("$[0].stepType").doesNotExist());
+    }
+
+    @Test
     void rejectInvalidStartsBeforeWritingAndProtectLegacyIds() throws Exception {
         mvc.perform(request("/start")).andExpect(status().isBadRequest());
         mvc.perform(request("/start").content("""
@@ -100,6 +125,8 @@ class WorkflowCommandTests {
                 """, id);
         assertThatThrownBy(() -> start(EXTERNAL)).isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("409");
+        assertThat(summaries.recent()).extracting(WorkflowSummaryRepository.Summary::workflowId)
+                .doesNotContain(id);
         assertThat(history()).hasSize(1);
     }
 
@@ -161,6 +188,7 @@ class WorkflowCommandTests {
     void concurrentResumesFireOneTimerAndEnqueueOneInternalTask() throws Exception {
         start(TIMER, new WorkflowStep("send", StepType.INTERNAL, "HTTP_CALL",
                 Map.of("url", "http://127.0.0.1:9191/test"), 0));
+        assertThat(summaries.recent().getFirst().stepType()).isEqualTo("TIMER");
         when(clock.instant()).thenReturn(NOW.plusSeconds(4));
         orchestrator.processWorkFlow(id);
         assertThat(history()).hasSize(2);
@@ -179,6 +207,7 @@ class WorkflowCommandTests {
             }
         }
         assertThat(rows("activity_task")).isOne();
+        assertThat(summaries.recent().getFirst().stepType()).isEqualTo("INTERNAL");
         assertThat(work.dueTimers(NOW.plusSeconds(10))).doesNotContain(id);
         mvc.perform(request("/activity/send/complete?attempt=1")).andExpect(status().isConflict());
         assertThat(orchestrator.workerResult(id, "send", 1, "stale", true, false, "{}")).isFalse();

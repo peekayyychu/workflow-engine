@@ -5,7 +5,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.ObjectMapper;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -19,6 +21,29 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class WorkflowSecurityTests {
     @Autowired MockMvc mvc;
+    @Autowired ObjectMapper mapper;
+
+    @Test
+    void dashboardAndItsDataRequireAuthentication() throws Exception {
+        for (String path : new String[]{"/", "/api/v1/workflows", "/api/v1/csrf"}) {
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        }
+        mvc.perform(get("/index.html").headers(basic("test-only"))).andExpect(status().isOk());
+    }
+
+    @Test
+    void browserCommandsRequireTheDashboardToken() throws Exception {
+        var auth = basic("test-only");
+        var result = mvc.perform(get("/api/v1/csrf").headers(auth)).andExpect(status().isOk()).andReturn();
+        var csrf = mapper.readTree(result.getResponse().getContentAsString());
+        var session = (MockHttpSession) result.getRequest().getSession(false);
+        var command = post("/api/v1/workflows/test/start").headers(auth).session(session)
+                .header("Sec-Fetch-Site", "same-origin");
+        mvc.perform(command).andExpect(status().isForbidden());
+        // With the token the request reaches the controller, which rejects the missing body.
+        mvc.perform(command.header(csrf.get("headerName").asString(), csrf.get("token").asString()))
+                .andExpect(status().isBadRequest());
+    }
 
     @Test
     void workflowAndMonitoringEndpointsRequireCredentials() throws Exception {
