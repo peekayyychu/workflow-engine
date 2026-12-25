@@ -2,7 +2,7 @@
 
 ## Documentation
 
-- [Cadence improvement plan](docs/improvements.md) covers the code and architecture review, proposed fixes, and verification steps.
+- [Improvement plan](docs/improvements.md) covers the code and architecture review, proposed fixes, and verification steps.
 - [Implementation handoffs](docs/work-breakdown.md) maps each change to its owner, files and acceptance check.
 - [Workflow API](docs/workflow-api.md) describes step types, payloads, callbacks and upgrade behavior.
 
