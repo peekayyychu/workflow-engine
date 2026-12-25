@@ -22,7 +22,7 @@ Wait for both services to accept connections before building. For an existing vo
 
 ## Workflow dashboard
 
-Open [Cadence](http://localhost:8081/) and enter `WORKFLOW_API_USERNAME` (default `workflow`) and the value of `WORKFLOW_API_PASSWORD` in the browser prompt. Spring Boot serves the dashboard from `src/main/resources/static/` as part of the JAR.
+Open [Workflow Engine](http://localhost:8081/) and enter `WORKFLOW_API_USERNAME` (default `workflow`) and the value of `WORKFLOW_API_PASSWORD` in the browser prompt. Spring Boot serves the dashboard from `src/main/resources/static/` as part of the JAR.
 
 Select **Start workflow** to edit the sample request. Select a run to expand events, inspect JSON, or submit a result for the current external activity. **Resume** rechecks pending work. The dashboard polls every five seconds while visible. Counts, charts, search and status filters cover the latest 100 workflow instances.
 
@@ -31,7 +31,7 @@ Select **Start workflow** to edit the sample request. Select a run to expand eve
 With the engine running, open a second PowerShell window in the repository root. Set the same API credentials there. For example, with the default username and Python's `requests` installed, enter the engine password when prompted.
 
 ```powershell
-$env:WORKFLOW_API_PASSWORD = (Get-Credential -UserName workflow -Message "Cadence API password").GetNetworkCredential().Password
+$env:WORKFLOW_API_PASSWORD = (Get-Credential -UserName workflow -Message "API password").GetNetworkCredential().Password
 python tests/simulate_workflows.py
 ```
 
